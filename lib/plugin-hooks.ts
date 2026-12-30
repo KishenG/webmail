@@ -294,6 +294,15 @@ export const calendarHooks = {
 /** What onCalendarEventFormSave handlers may set on the event being saved. */
 export interface CalendarEventFormSavePatch {
   virtualLocation?: string;
+  /** The location, at most 500 characters; '' clears it. */
+  location?: string;
+  /**
+   * Plain text to add under the description, as a paragraph of its own. The
+   * host adds it, so an HTML description keeps its formatting. Text the
+   * description already holds isn't added again, nor is text that would take
+   * it over the form's 10000 characters.
+   */
+  appendDescription?: string;
 }
 
 export const calendarFormHooks = {

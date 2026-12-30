@@ -36,8 +36,8 @@ import { ParticipantInput } from "./participant-input";
 import { SchedulingTimeline } from "./scheduling-assistant";
 import { CalendarSelect } from "@/components/calendar/calendar-select";
 import { PluginSlot } from "@/components/plugins/plugin-slot";
-import { linkCallback } from "@/lib/plugin-sandbox/slot-callbacks";
-import { PluginEventActions, formMeetingLink } from "./plugin-event-actions";
+import { linkCallback, textCallback } from "@/lib/plugin-sandbox/slot-callbacks";
+import { MAX_DESCRIPTION, PluginEventActions, descriptionWithPluginText, formMeetingLink } from "./plugin-event-actions";
 import { cn } from "@/lib/cn";
 import { EventAttachmentList } from "./event-attachments";
 import { RecurrenceSelect, selectedRecurrenceRule } from "@/components/calendar/recurrence-field";
@@ -303,7 +303,7 @@ function EventLocationFields({ form }: { form: EventForm }) {
   const { event } = form.props;
   const { t, labelFor } = form.display;
   const {
-    title, description, location, setLocation, virtualLocation, setVirtualLocation, startDate,
+    title, description, setDescription, location, setLocation, virtualLocation, setVirtualLocation, startDate,
     startTime, endDate, endTime, allDay,
   } = form.when;
   const { calendarId } = form.calendar;
@@ -319,6 +319,12 @@ function EventLocationFields({ form }: { form: EventForm }) {
     calendarId,
     uid: event?.uid,
     attendees: attendees.map((a) => a.email),
+  };
+  // A click's answer can take seconds: it goes under what the field holds by then.
+  const appendDescription = (value: unknown) => {
+    if (descriptionWithPluginText(description, value) === null) return false;
+    setDescription((current) => descriptionWithPluginText(current, value) ?? current);
+    return true;
   };
   return (
     <>
@@ -352,6 +358,8 @@ function EventLocationFields({ form }: { form: EventForm }) {
             // http(s) link that fits the field goes in; anything else is
             // ignored, and the plugin is answered false.
             setVirtualLocation: linkCallback(setVirtualLocation, 2000),
+            setLocation: textCallback(setLocation, 500),
+            appendDescription,
           }}
         />
         {/* The same place's buttons given as data, drawn by the form. */}
@@ -360,6 +368,7 @@ function EventLocationFields({ form }: { form: EventForm }) {
           meetingLink={formMeetingLink({ virtualLocation, location, description })}
           setVirtualLocation={setVirtualLocation}
           setLocation={setLocation}
+          appendDescription={appendDescription}
           className="mt-2"
         />
       </FormRow>
@@ -661,7 +670,7 @@ export function EventEditFields({ form }: { form: EventForm }) {
           onChange={(e) => setDescription(e.target.value)}
           placeholder={t("form.description_example")}
           rows={expanded ? 10 : 3}
-          maxLength={10000}
+          maxLength={MAX_DESCRIPTION}
           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm resize-y placeholder:text-muted-foreground focus:outline-hidden"
         />
       </FormRow>

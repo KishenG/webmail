@@ -1,7 +1,7 @@
 // A slot callback that sets host state checks what the plugin's frame hands it. The meeting link
 // takes a web link only: http or https, with a host, one line, no user name, at most its length.
 import { describe, expect, it, vi } from 'vitest';
-import { isWebLink, linkCallback } from '../plugin-sandbox/slot-callbacks';
+import { isWebLink, linkCallback, textCallback } from '../plugin-sandbox/slot-callbacks';
 
 describe('a link callback handed to a slot', () => {
   it('passes a web link on and answers true', () => {
@@ -17,6 +17,20 @@ describe('a link callback handed to a slot', () => {
   ])('ignores %s and answers false', (_, value) => {
     const set = vi.fn();
     expect(linkCallback(set, 2000)(value)).toBe(false);
+    expect(set).not.toHaveBeenCalled();
+  });
+});
+
+describe('a text callback handed to a slot', () => {
+  it('passes text on as one line and answers true', () => {
+    const set = vi.fn();
+    expect(textCallback(set, 500)('Room 4\nsecond floor')).toBe(true);
+    expect(set).toHaveBeenCalledWith('Room 4 second floor');
+  });
+
+  it.each([['an object', { not: 'text' }], ['nothing', undefined], ['blank text', ' \n ']])('ignores %s and answers false', (_, value) => {
+    const set = vi.fn();
+    expect(textCallback(set, 500)(value)).toBe(false);
     expect(set).not.toHaveBeenCalled();
   });
 });

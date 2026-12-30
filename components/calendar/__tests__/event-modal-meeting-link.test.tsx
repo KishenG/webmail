@@ -4,7 +4,7 @@
 // the downloaded .ics holds it and the invitation the user's own address sends carries it to every
 // attendee. So the callback takes a web link only (http or https, one line, at most the field's
 // length) and ignores anything else.
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Calendar } from '@/lib/jmap/types';
 
@@ -95,5 +95,31 @@ describe('the meeting link a plugin sets in the event form', () => {
     expect(answer).toBe(true);
     act(() => { answer = set('smb://files.example/share'); });
     expect(answer).toBe(false);
+  });
+});
+
+describe('the location and description text a plugin sets in the event form', () => {
+  const callback = (name: string, value: unknown) => {
+    let answer: unknown;
+    act(() => { answer = (handed.props['calendar-event-actions']![name] as (v: unknown) => unknown)(value); });
+    return answer;
+  };
+
+  it('fills the location and ignores what is not text', () => {
+    openForm();
+    const field = screen.getByLabelText('form.location') as HTMLInputElement;
+    expect(callback('setLocation', 'Room 4')).toBe(true);
+    expect(callback('setLocation', { not: 'text' })).toBe(false);
+    expect(field.value).toBe('Room 4');
+  });
+
+  it('adds text under the description, once', () => {
+    openForm();
+    const field = screen.getByLabelText('form.description') as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'Agenda' } });
+    expect(callback('appendDescription', 'PIN 1')).toBe(true);
+    expect(callback('appendDescription', 'PIN 1')).toBe(true);
+    expect(callback('appendDescription', 42)).toBe(false);
+    expect(field.value).toBe('Agenda\n\nPIN 1');
   });
 });

@@ -4,6 +4,7 @@
 // state setter or a store action as it is.
 
 import { parseHttpUrl } from '@/lib/http-url';
+import { surfaceText } from './surface-data';
 
 /** White space, control and format characters (line breaks, direction marks, zero-width spaces). */
 const NOT_IN_A_LINK = /[\s\p{Cc}\p{Cf}]/u;
@@ -30,6 +31,19 @@ export function linkCallback(set: (value: string) => void, max: number): (value:
   return (value) => {
     if (!isWebLink(value, max)) return false;
     set(value);
+    return true;
+  };
+}
+
+/**
+ * As linkCallback, for a field of one line of text (see surfaceText): true
+ * when it took the text, false for anything else or an empty one.
+ */
+export function textCallback(set: (value: string) => void, max: number): (value: unknown) => boolean {
+  return (value) => {
+    const text = surfaceText(value, max);
+    if (!text) return false;
+    set(text);
     return true;
   };
 }

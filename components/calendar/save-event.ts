@@ -1,7 +1,7 @@
 "use client";
 
 import { toast } from "@/stores/toast-store";
-import { isHtmlDescription, plainDescriptionFields } from "@/lib/calendar-description";
+import { descriptionWithNote, isHtmlDescription, plainDescriptionFields } from "@/lib/calendar-description";
 import { locationsWithName } from "@/lib/calendar-event-normalization";
 import { parseISO } from "date-fns";
 import type { CalendarEvent, CalendarLink } from "@/lib/jmap/types";
@@ -16,6 +16,8 @@ import { confirmInvitationRecipients } from "@/lib/outgoing/external-recipients"
 import { calendarFormHooks, type CalendarEventFormSavePatch } from "@/lib/plugin-hooks";
 import { attachmentLink, linksWithAttachmentChanges } from "@/lib/calendar-attachments";
 import { selectedRecurrenceRule } from "@/components/calendar/recurrence-field";
+import { descriptionWithPluginText, MAX_DESCRIPTION } from "@/components/calendar/plugin-event-actions";
+import { surfaceText } from "@/lib/plugin-sandbox/surface-data";
 import type { EventDraft } from "@/components/calendar/event-modal";
 import { formEnd, formStart, savedStatusFields, timedFormDuration } from "@/lib/calendar-event-form-values";
 import { buildAlertsPatch } from "@/lib/calendar-event-form-alerts";
@@ -83,12 +85,42 @@ function eventTiming(form: EventDraft) {
   return { startStr, duration, when, timeZoneChanged };
 }
 
-function eventDetails(form: EventDraft, { startStr, duration }: ReturnType<typeof eventTiming>) {
+/** The fields that save `description`, the text in the form. */
+function descriptionFields(form: EventDraft, description: string): Partial<CalendarEvent> {
   const { event } = form.props;
   const { seed } = form.display;
+  const text = description.trim();
+  // An HTML description the user did not touch stays as it was, and text under
+  // it (from a plugin, or a paragraph typed there) is added to the HTML. One
+  // they edited otherwise is saved as the plain text it now is.
+  if (seed && isHtmlDescription(seed)) {
+    const own = form.when.eventDescription.trim();
+    // A copy keeps the formatted description it was made from.
+    const type = event ? {} : { descriptionContentType: seed.descriptionContentType };
+    if (text === own) return event ? {} : { description: seed.description, ...type };
+    if (own && text.startsWith(`${own}\n\n`)) {
+      return { ...descriptionWithNote(seed, null, text.slice(own.length).trim()), ...type };
+    }
+  }
+  // The empty string is how a description gets cleared. Where there was none it
+  // is a change to the meeting, which Stalwart mails to every guest, and a new
+  // event gets a `DESCRIPTION:` with nothing after it, which invitation e-mails
+  // render as a "Description" heading over blank space.
+  return text || event?.description ? plainDescriptionFields(event, text) : {};
+}
+
+/** The fields that save `location`, the text in the form. */
+function locationFields(form: EventDraft, location: string): Partial<CalendarEvent> {
+  const { event } = form.props;
+  if (location.trim()) return { locations: locationsWithName(location.trim(), form.display.seed?.locations) };
+  return event?.locations && Object.keys(event.locations).length > 0 ? { locations: null } : {};
+}
+
+function eventDetails(form: EventDraft, { startStr, duration }: ReturnType<typeof eventTiming>) {
+  const { event } = form.props;
   const { userIsOrganizer } = form.permissions;
   const {
-    title, eventDescription, description, location, virtualLocation, timeZone, allDay, freeBusyStatus,
+    title, description, location, virtualLocation, timeZone, allDay, freeBusyStatus,
     privacy, status, color, keywordsStr, categoryDraft,
   } = form.when;
   const { calendarId, privacyEditable } = form.calendar;
@@ -96,7 +128,6 @@ function eventDetails(form: EventDraft, { startStr, duration }: ReturnType<typeo
   const { initialForm, series } = form.discard;
 
   const trimmedTitle = title.trim();
-  const trimmedDescription = description.trim();
 
   const data: Partial<CalendarEvent> = {
     title: trimmedTitle,
@@ -128,30 +159,13 @@ function eventDetails(form: EventDraft, { startStr, duration }: ReturnType<typeo
     data.keywords = hasKeywords ? keywords : null;
   }
 
-  // The empty string is how a description gets cleared. Where there was none it
-  // is a change to the meeting, which Stalwart mails to every guest, and a new
-  // event gets a `DESCRIPTION:` with nothing after it, which invitation e-mails
-  // render as a "Description" heading over blank space.
-  // An HTML description the user did not touch stays as it was; one they
-  // edited is saved as the plain text it now is.
-  const keepsHtml = !!seed && isHtmlDescription(seed) && trimmedDescription === eventDescription.trim();
-  if ((trimmedDescription || event?.description) && !keepsHtml) {
-    Object.assign(data, plainDescriptionFields(event, trimmedDescription));
-  } else if (keepsHtml && !event) {
-    // A copy keeps the formatted description it was made from.
-    data.description = seed.description;
-    data.descriptionContentType = seed.descriptionContentType;
-  }
+  Object.assign(data, descriptionFields(form, description));
 
   if (!event) {
     data.uid = generateUUID();
   }
 
-  if (location.trim()) {
-    data.locations = locationsWithName(location.trim(), seed?.locations);
-  } else if (event && event.locations && Object.keys(event.locations).length > 0) {
-    data.locations = null;
-  }
+  Object.assign(data, locationFields(form, location));
 
   if (virtualLocation.trim()) {
     data.virtualLocations = virtualLocations(virtualLocation.trim());
@@ -195,10 +209,10 @@ function applyRecurrenceAndAlerts(form: EventDraft, data: Partial<CalendarEvent>
     && !sameRecurrenceRules(event.recurrenceRules, data.recurrenceRules === undefined ? event.recurrenceRules : data.recurrenceRules);
 }
 
-/** Resolves with the meeting link a plugin put in, or null when none did. */
+/** Resolves with the form fields plugins filled in, as they now are. */
 async function applyFormPlugins(
   form: EventDraft, data: Partial<CalendarEvent>, startStr: string, effectiveAttendees: EditorAttendee[],
-) {
+): Promise<{ virtualLocation?: string; location?: string; description?: string }> {
   const { event } = form.props;
   const { title, description, location, virtualLocation, endDate, endTime, allDay } = form.when;
   const { calendarId } = form.calendar;
@@ -220,6 +234,17 @@ async function applyFormPlugins(
       attendees: effectiveAttendees.map((a) => a.email),
     },
   );
+  const filled: Awaited<ReturnType<typeof applyFormPlugins>> = {};
+  if (typeof pluginPatch?.location === "string") {
+    filled.location = surfaceText(pluginPatch.location, 500) ?? "";
+    delete data.locations;
+    Object.assign(data, locationFields(form, filled.location));
+  }
+  const described = descriptionWithPluginText(description, pluginPatch?.appendDescription);
+  if (described !== null) {
+    filled.description = described;
+    Object.assign(data, descriptionFields(form, described));
+  }
   if (pluginPatch && typeof pluginPatch.virtualLocation === "string") {
     if (pluginPatch.virtualLocation.trim()) {
       data.virtualLocations = virtualLocations(pluginPatch.virtualLocation.trim());
@@ -228,9 +253,9 @@ async function applyFormPlugins(
     } else {
       delete data.virtualLocations;
     }
-    return pluginPatch.virtualLocation.trim();
+    filled.virtualLocation = pluginPatch.virtualLocation.trim();
   }
-  return null;
+  return filled;
 }
 
 async function applyAttachments(form: EventDraft, data: Partial<CalendarEvent>) {
@@ -262,7 +287,7 @@ export async function saveEvent(form: EventDraft) {
   const { event, onSave, currentUserEmails } = form.props;
   const { t } = form.display;
   const { userIsOrganizer, resolveContactName } = form.permissions;
-  const { title, description, location, virtualLocation, setVirtualLocation } = form.when;
+  const { title, description, setDescription, location, setLocation, virtualLocation, setVirtualLocation } = form.when;
   const { series, closeSaved } = form.discard;
   const {
     isSaving, setIsSaving, savingRef, initialAttendees, attendees, sendInvitations, organizerOnBehalf,
@@ -272,7 +297,7 @@ export async function saveEvent(form: EventDraft) {
   // No title is fine, as in the quick editor: the screen says "(No title)" (pim-p3-12).
   const trimmedTitle = title.trim();
   if (isSaving || savingRef.current) return;
-  if (trimmedTitle.length > 500 || description.trim().length > 10000 || location.trim().length > 500) {
+  if (trimmedTitle.length > 500 || description.trim().length > MAX_DESCRIPTION || location.trim().length > 500) {
     // This guard returned silently, so a rejected save was indistinguishable from a dead
     // button. The fields also enforce their limits via maxLength, so this is a backstop —
     // but if it ever fires, say so.
@@ -303,9 +328,9 @@ export async function saveEvent(form: EventDraft) {
   }
 
   // Plugin form-save hook: a handler may refresh form-derived values
-  // (currently the virtual-location link) in the same save that sends
-  // scheduling messages, so invites carry what plugins set here rather
-  // than a stale value from before the save.
+  // (the meeting link, the location, text under the description) in the
+  // same save that sends scheduling messages, so invites carry what plugins
+  // set here rather than a stale value from before the save.
   // The handlers can take seconds (a plugin minting a meeting room), so the
   // save counts as in flight from here: a second click or Ctrl+Enter must
   // not start another save, which for a new event would create a second
@@ -313,12 +338,17 @@ export async function saveEvent(form: EventDraft) {
   savingRef.current = true;
   setIsSaving(true);
   try {
-    const pluginLink = await applyFormPlugins(form, data, startStr, effectiveAttendees);
+    const filled = await applyFormPlugins(form, data, startStr, effectiveAttendees);
     if (series.repeats && !series.scoped) {
-      // A link a plugin puts in as it saves is a change like a typed one: the form
+      // What a plugin puts in as it saves is a change like a typed one: the form
       // takes it, and asks which occurrences get it.
-      if (pluginLink !== null && pluginLink !== virtualLocation.trim()) {
-        setVirtualLocation(pluginLink);
+      const link = filled.virtualLocation ?? virtualLocation.trim();
+      const place = filled.location ?? location.trim();
+      const text = filled.description ?? description;
+      if (link !== virtualLocation.trim() || place !== location.trim() || text !== description) {
+        setVirtualLocation(link);
+        setLocation(place);
+        setDescription(text);
         return;
       }
       if (!series.seriesWide) {

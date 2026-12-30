@@ -39,20 +39,20 @@ export function plainDescriptionFields(
 }
 
 /**
- * The description of `event` with a note added under `heading`. An HTML
- * description gets the note as an HTML paragraph, so it keeps its own
- * formatting and stays text/html.
+ * The description of `event` with a note added under `heading`, or without
+ * one for null. An HTML description gets the note as an HTML paragraph, so it
+ * keeps its own formatting and stays text/html.
  */
 export function descriptionWithNote(
   event: DescribedEvent,
-  heading: string,
+  heading: string | null,
   note: string,
 ): { description: string; descriptionContentType?: string } {
   const description = event.description ?? '';
+  const added = heading === null ? note : `${heading}\n${note}`;
   if (description && isHtmlDescription(event)) {
-    const lines = [heading, ...note.split(/\r?\n/)].map(escapeHtml).join('<br>');
+    const lines = added.split(/\r?\n/).map(escapeHtml).join('<br>');
     return { description: `${description}<p>${lines}</p>` };
   }
-  const text = description ? `${description}\n\n${heading}\n${note}` : `${heading}\n${note}`;
-  return plainDescriptionFields(event, text);
+  return plainDescriptionFields(event, description ? `${description}\n\n${added}` : added);
 }

@@ -8,6 +8,7 @@ import { usePluginActions } from "@/components/plugins/plugin-actions";
 import { runPluginActionForResult } from "@/lib/plugin-sandbox/action-result";
 import { isWebLink } from "@/lib/plugin-sandbox/slot-callbacks";
 import { surfaceText } from "@/lib/plugin-sandbox/surface-data";
+import { descriptionWithNote } from "@/lib/calendar-description";
 import { findMeetingLink } from "@/lib/event-links";
 import { cn } from "@/lib/cn";
 
@@ -17,17 +18,36 @@ import { cn } from "@/lib/cn";
 // meeting links it is for (hasMeetingLink / notMeetingLink), checked here
 // against the event as shown, so Join shows only on events with that
 // service's room, without asking the plugin. In the form a click may answer
-// with a meeting link or a location to fill, checked here: a link must be a
-// plain http(s) address, a location text.
+// with a meeting link or a location to fill, or text to add under the
+// description, checked here: a link must be a plain http(s) address, the
+// others text.
+
+/** The longest description the form takes. */
+export const MAX_DESCRIPTION = 10000;
+
+/**
+ * `description` with a plugin's text under it, or null for a value that isn't
+ * text or doesn't fit. Text it already holds isn't added again: a plugin that
+ * fills it in on every save would repeat it each time.
+ */
+export function descriptionWithPluginText(description: string, value: unknown): string | null {
+  const text = surfaceText(value, MAX_DESCRIPTION, { multiline: true, maxLines: 200 });
+  if (!text) return null;
+  const words = (s: string) => s.replace(/\s+/g, " ");
+  if (words(description).includes(words(text))) return description;
+  const added = descriptionWithNote({ description }, null, text).description;
+  return added.length > MAX_DESCRIPTION ? null : added;
+}
 
 /** What a click may hand back for the form, checked; anything else is ignored. */
-export function eventActionResult(value: unknown): { virtualLocation?: string; location?: string } {
+export function eventActionResult(value: unknown): { virtualLocation?: string; location?: string; appendDescription?: string } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const v = value as Record<string, unknown>;
-  const out: { virtualLocation?: string; location?: string } = {};
+  const out: ReturnType<typeof eventActionResult> = {};
   if (isWebLink(v.virtualLocation, 2000)) out.virtualLocation = v.virtualLocation;
   const location = surfaceText(v.location, 500);
   if (location) out.location = location;
+  if (typeof v.appendDescription === "string") out.appendDescription = v.appendDescription;
   return out;
 }
 
@@ -42,7 +62,7 @@ export function formMeetingLink(fields: { virtualLocation?: string; location?: s
 
 type EventSurface = "calendar-event-actions" | "calendar-event-detail";
 
-export function PluginEventActions({ surface = "calendar-event-actions", context, meetingLink, setVirtualLocation, setLocation, className }: {
+export function PluginEventActions({ surface = "calendar-event-actions", context, meetingLink, setVirtualLocation, setLocation, appendDescription, className }: {
   surface?: EventSurface;
   /** The click's context: `{ eventData }` in the form, `{ event }` in the details (the slot's props). */
   context: Record<string, unknown>;
@@ -50,6 +70,7 @@ export function PluginEventActions({ surface = "calendar-event-actions", context
   meetingLink: string | null;
   setVirtualLocation?: (value: string) => void;
   setLocation?: (value: string) => void;
+  appendDescription?: (value: string) => void;
   className?: string;
 }) {
   const filter = useMemo(() => ({ meetingLink }), [meetingLink]);
@@ -77,6 +98,7 @@ export function PluginEventActions({ surface = "calendar-event-actions", context
                 const result = eventActionResult(await runPluginActionForResult(action.pluginId, surface, action.id, context));
                 if (result.virtualLocation) setVirtualLocation?.(result.virtualLocation);
                 if (result.location) setLocation?.(result.location);
+                if (result.appendDescription) appendDescription?.(result.appendDescription);
               } finally {
                 setBusy((current) => (current === key ? null : current));
               }

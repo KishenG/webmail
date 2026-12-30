@@ -4,7 +4,7 @@ import type { InstalledPlugin } from '@/lib/plugin-types';
 import { register as registerActive, deregister as deregisterActive } from '@/lib/plugin-sandbox/registry';
 import { dispatchApiCall } from '@/lib/plugin-sandbox/host-api';
 import { resetActions } from '@/lib/plugin-sandbox/actions';
-import { PluginEventActions, eventActionResult, formMeetingLink } from '../plugin-event-actions';
+import { PluginEventActions, descriptionWithPluginText, eventActionResult, formMeetingLink } from '../plugin-event-actions';
 
 vi.mock('@/stores/toast-store', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 
@@ -25,8 +25,9 @@ async function setup(permissions: string[], answer: unknown) {
   await dispatchApiCall(p, 'ui.setActions', ['calendar-event-actions', [{ id: 'meet', label: 'Add Jitsi meeting', icon: 'video' }]]);
   const setVirtualLocation = vi.fn();
   const setLocation = vi.fn();
-  render(<PluginEventActions context={{ eventData }} meetingLink={null} setVirtualLocation={setVirtualLocation} setLocation={setLocation} />);
-  return { invokeHook, setVirtualLocation, setLocation };
+  const appendDescription = vi.fn();
+  render(<PluginEventActions context={{ eventData }} meetingLink={null} setVirtualLocation={setVirtualLocation} setLocation={setLocation} appendDescription={appendDescription} />);
+  return { invokeHook, setVirtualLocation, setLocation, appendDescription };
 }
 
 afterEach(() => {
@@ -49,6 +50,21 @@ describe('event form buttons given as data', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add Jitsi meeting' })); });
     expect(invokeHook).toHaveBeenCalledWith('onAction', [{ surface: 'calendar-event-actions', actionId: 'meet', context: {} }]);
     expect(setVirtualLocation).not.toHaveBeenCalled();
+  });
+
+  it('hands text for the description on from the click\'s answer', async () => {
+    const { appendDescription } = await setup(['ui:calendar-action'], { appendDescription: 'Dial in: 1234' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add Jitsi meeting' })); });
+    expect(appendDescription).toHaveBeenCalledWith('Dial in: 1234');
+  });
+
+  it('adds a plugin\'s text under the description once, and only what fits', () => {
+    expect(descriptionWithPluginText('', 'Dial in: 1234')).toBe('Dial in: 1234');
+    const once = descriptionWithPluginText('Agenda', 'Dial in:\n1234')!;
+    expect(once).toBe('Agenda\n\nDial in:\n1234');
+    expect(descriptionWithPluginText(once, 'Dial in:\n1234')).toBe(once);
+    expect(descriptionWithPluginText('x'.repeat(9_990), 'Dial in: 1234')).toBeNull();
+    for (const bad of [undefined, 42, { text: 'x' }, ' ']) expect(descriptionWithPluginText('Agenda', bad)).toBeNull();
   });
 
   it('checks the answer', () => {
